@@ -1,6 +1,6 @@
-# AGENTS.md
+# CODEBUDDY.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to CodeBuddy Code when working with code in this repository.
 
 ## Development Commands
 
@@ -29,6 +29,21 @@ bun run build      # Build frontend (TypeScript + Vite)
 bun run preview    # Preview built frontend
 ```
 
+**Linting and Formatting:**
+
+```bash
+bun run lint              # ESLint for frontend
+bun run lint:fix          # ESLint with auto-fix
+bun run format            # Prettier + cargo fmt
+bun run format:check      # Check formatting without changes
+```
+
+**Testing:**
+
+```bash
+bun run test:playwright   # Run Playwright tests
+```
+
 **Model Setup (Required for Development):**
 
 ```bash
@@ -52,12 +67,14 @@ Handy is a cross-platform desktop speech-to-text application built with Tauri (R
   - `audio.rs` - Audio recording and device management
   - `model.rs` - Whisper model downloading and management
   - `transcription.rs` - Speech-to-text processing pipeline
+  - `history.rs` - Transcription history storage
 - `audio_toolkit/` - Low-level audio processing:
   - `audio/` - Device enumeration, recording, resampling
   - `vad/` - Voice Activity Detection using Silero VAD
 - `commands/` - Tauri command handlers for frontend communication
 - `shortcut.rs` - Global keyboard shortcut handling
 - `settings.rs` - Application settings management
+- `transcription_coordinator.rs` - Coordinates recording → transcription → output pipeline
 
 **Frontend (React/TypeScript - src/):**
 
@@ -65,26 +82,36 @@ Handy is a cross-platform desktop speech-to-text application built with Tauri (R
 - `components/settings/` - Settings UI components
 - `components/model-selector/` - Model management interface
 - `hooks/` - React hooks for settings and model management
+- `stores/` - Zustand stores (`settingsStore.ts`, `modelStore.ts`)
+- `bindings.ts` - Auto-generated Tauri type bindings (via tauri-specta)
 - `lib/types.ts` - Shared TypeScript type definitions
+- `overlay/` - Recording overlay window code
 
 ### Key Architecture Patterns
 
-**Manager Pattern:** Core functionality is organized into managers (Audio, Model, Transcription) that are initialized at startup and managed by Tauri's state system.
+**Manager Pattern:** Core functionality is organized into managers (Audio, Model, Transcription, History) that are initialized at startup and managed by Tauri's state system.
 
 **Command-Event Architecture:** Frontend communicates with backend via Tauri commands, backend sends updates via events.
 
-**Pipeline Processing:** Audio → VAD → Whisper → Text output with configurable components at each stage.
+**Pipeline Processing:** Audio → VAD → Whisper/Parakeet → Text output with configurable components at each stage.
+
+**State Flow:** Zustand stores → Tauri commands → Rust state → Persistence (tauri-plugin-store).
+
+**Deferred Initialization:** Enigo (keyboard simulation) and shortcuts are NOT initialized at startup. The frontend calls `initialize_enigo` and `initialize_shortcuts` commands after onboarding completes. This avoids triggering macOS permission dialogs prematurely.
 
 ### Technology Stack
 
 **Core Libraries:**
 
 - `whisper-rs` - Local Whisper inference with GPU acceleration
+- `transcribe-rs` - Core transcription engine (Whisper, Parakeet, Moonshine, SenseVoice, GigaAM)
 - `cpal` - Cross-platform audio I/O
 - `vad-rs` - Voice Activity Detection
 - `rdev` - Global keyboard shortcuts
 - `rubato` - Audio resampling
 - `rodio` - Audio playback for feedback sounds
+- `handy-keys` - Custom keyboard implementation for macOS
+- `ferrous-opencc` - Chinese text conversion
 
 **Platform-Specific Features:**
 
@@ -112,3 +139,53 @@ Settings are stored using Tauri's store plugin with reactive updates:
 ### Single Instance Architecture
 
 The app enforces single instance behavior - launching when already running brings the settings window to front rather than creating a new process.
+
+**Remote Control (CLI and Signals):**
+
+The running instance can be controlled externally:
+
+```bash
+# CLI flags (work on all platforms)
+handy --toggle-transcription    # Toggle recording on/off
+handy --toggle-post-process     # Toggle with post-processing
+handy --cancel                  # Cancel current operation
+
+# Unix signals (Linux/macOS)
+pkill -USR2 -n handy            # Toggle transcription
+pkill -USR1 -n handy            # Toggle with post-processing
+```
+
+Implementation: `src-tauri/src/cli.rs` defines CLI args, `src-tauri/src/signal_handle.rs` handles signals.
+
+## Internationalization (i18n)
+
+All user-facing strings must use i18next translations. ESLint enforces this (no hardcoded strings in JSX).
+
+**Adding new text:**
+
+1. Add key to `src/i18n/locales/en/translation.json`
+2. Use in component: `const { t } = useTranslation(); t('key.path')`
+
+**File structure:**
+
+```
+src/i18n/
+├── index.ts           # i18n setup
+├── languages.ts       # Language metadata
+└── locales/
+    ├── en/translation.json  # English (source)
+    ├── es/translation.json  # Spanish
+    └── ...                   # Other languages
+```
+
+**Translation check:** Run `bun run check:translations` to verify all locales have the same keys.
+
+## Type Bindings
+
+TypeScript bindings are auto-generated from Rust code using tauri-specta:
+
+- Generated file: `src/bindings.ts`
+- Regenerated automatically during dev builds
+- Import with: `import { commands } from '@/bindings'`
+
+When adding new Tauri commands, add them to the `collect_commands!` macro in `lib.rs` and the types will be regenerated on next dev build.
