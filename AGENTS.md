@@ -2,190 +2,167 @@
 
 This file provides guidance to CodeBuddy Code when working with code in this repository.
 
-## Development Commands
+## Build Commands
 
-**Prerequisites:**
-
-- [Rust](https://rustup.rs/) (latest stable)
-- [Bun](https://bun.sh/) package manager
+**Prerequisites:** Rust (latest stable), Bun package manager
 
 **Core Development:**
 
 ```bash
-# Install dependencies
-bun install
+bun install                    # Install dependencies
+bun run tauri dev             # Run in development mode
+bun run tauri build           # Build for production
+bun run dev                   # Frontend only (Vite)
+```
 
-# Run in development mode
-bun run tauri dev
-# If cmake error on macOS:
-CMAKE_POLICY_VERSION_MINIMUM=3.5 bun run tauri dev
+**Rust Commands:**
 
-# Build for production
-bun run tauri build
-
-# Frontend only development
-bun run dev        # Start Vite dev server
-bun run build      # Build frontend (TypeScript + Vite)
-bun run preview    # Preview built frontend
+```bash
+cd src-tauri
+cargo build                   # Build Rust backend
+cargo run                    # Run Rust binary
+cargo test                   # Run all Rust tests
+cargo test <name>            # Run single Rust test by name
+cargo check                  # Check compile errors
 ```
 
 **Linting and Formatting:**
 
 ```bash
-bun run lint              # ESLint for frontend
-bun run lint:fix          # ESLint with auto-fix
-bun run format            # Prettier + cargo fmt
-bun run format:check      # Check formatting without changes
+bun run lint                 # ESLint frontend
+bun run lint:fix             # ESLint with auto-fix
+bun run format               # Prettier + cargo fmt
+bun run format:check         # Check formatting
 ```
 
 **Testing:**
 
 ```bash
-bun run test:playwright   # Run Playwright tests
+bun run test:playwright                    # Run all Playwright tests
+bun run test:playwright -- <name>          # Run single test by name
+bun run test:playwright:ui                # Playwright with UI
 ```
 
-**Model Setup (Required for Development):**
+**Model Setup (Required):**
 
 ```bash
-# Create models directory
 mkdir -p src-tauri/resources/models
-
-# Download required VAD model
 curl -o src-tauri/resources/models/silero_vad_v4.onnx https://blob.handy.computer/silero_vad_v4.onnx
 ```
 
+## Code Style Guidelines
+
+### General Principles
+
+- **No comments** - Don't add unless requested
+- **No hardcoded strings** - Use i18next translations
+- **Strict TypeScript** - Strict mode enabled
+- **Path aliases** - Use `@/` for src/ imports
+
+### TypeScript/React
+
+- Imports: external libs → internal modules → local
+- Named exports for utilities, default for React components
+- Types in `src/lib/types.ts`, use `type` for shapes
+- Functional components with hooks, PascalCase names
+- Error handling: try/catch, console.warn/error, toast for user errors
+
+### Rust
+
+- Managers: `src-tauri/src/managers/`, Commands: `src-tauri/src/commands/`
+- Use `anyhow` for errors, return `Result<T, anyhow::Error>`
+- Use `?` operator, avoid `.unwrap()` in production
+- Naming: snake_case vars/funcs, PascalCase types/enums, `_field` private
+- Imports: std → external crates → internal modules
+
+### ESLint
+
+- **i18next/no-literal-string** - All JSX text must use `t()`
+- Exceptions: `className`, `style`, `type`, `id`, `name`, `key`, `data-*`, `aria-*`
+
+### Formatting
+
+- Prettier: LF line endings, 2-space indent, single quotes
+- Rust: run `cargo fmt` before committing
+
+### Adding Tauri Commands
+
+1. Add command in `src-tauri/src/commands/`
+2. Export in `src-tauri/src/commands/mod.rs`
+3. Register in `src-tauri/src/lib.rs` using `collect_commands!` macro
+4. Types auto-generate to `src/bindings.ts` on build
+
 ## Architecture Overview
 
-Handy is a cross-platform desktop speech-to-text application built with Tauri (Rust backend + React/TypeScript frontend).
+Tauri app (Rust backend + React/TypeScript frontend) for speech-to-text.
 
-### Core Components
+### Backend (src-tauri/src/)
 
-**Backend (Rust - src-tauri/src/):**
-
-- `lib.rs` - Main application entry point with Tauri setup, tray menu, and managers
-- `managers/` - Core business logic managers:
-  - `audio.rs` - Audio recording and device management
-  - `model.rs` - Whisper model downloading and management
-  - `transcription.rs` - Speech-to-text processing pipeline
-  - `history.rs` - Transcription history storage
-- `audio_toolkit/` - Low-level audio processing:
-  - `audio/` - Device enumeration, recording, resampling
-  - `vad/` - Voice Activity Detection using Silero VAD
-- `commands/` - Tauri command handlers for frontend communication
-- `shortcut.rs` - Global keyboard shortcut handling
+- `lib.rs` - Main entry, Tauri setup, tray, managers
+- `managers/` - Audio, Model, Transcription, History
+- `audio_toolkit/` - Audio device, recording, resampling, VAD
+- `commands/` - Tauri command handlers
+- `shortcut/` - Global keyboard shortcuts
+- `transcription_coordinator.rs` - Recording → transcription → output
 - `settings.rs` - Application settings management
-- `transcription_coordinator.rs` - Coordinates recording → transcription → output pipeline
+- `cli.rs` - CLI argument handling
+- `signal_handle.rs` - Unix signal handling
 
-**Frontend (React/TypeScript - src/):**
+### Frontend (src/)
 
-- `App.tsx` - Main application component with onboarding flow
+- `App.tsx` - Main app with onboarding
 - `components/settings/` - Settings UI components
-- `components/model-selector/` - Model management interface
-- `hooks/` - React hooks for settings and model management
-- `stores/` - Zustand stores (`settingsStore.ts`, `modelStore.ts`)
-- `bindings.ts` - Auto-generated Tauri type bindings (via tauri-specta)
-- `lib/types.ts` - Shared TypeScript type definitions
-- `overlay/` - Recording overlay window code
+- `components/model-selector/` - Model selection UI
+- `components/onboarding/` - First-run onboarding flow
+- `hooks/` - useSettings, useModelManagement hooks
+- `stores/` - Zustand stores (settingsStore, modelStore)
+- `bindings.ts` - Auto-generated Tauri type bindings
+- `lib/types.ts` - Shared TypeScript types
+- `i18n/` - Internationalization setup
 
-### Key Architecture Patterns
+### Architecture Patterns
 
-**Manager Pattern:** Core functionality is organized into managers (Audio, Model, Transcription, History) that are initialized at startup and managed by Tauri's state system.
+- **Manager Pattern:** Core functionality in managers (Audio, Model, Transcription, History) initialized at startup
+- **Command-Event:** Frontend ↔ backend via Tauri commands; backend sends updates via events
+- **Pipeline:** Audio → VAD → Whisper/Parakeet → Text output
+- **State Flow:** Zustand stores → Tauri commands → Rust state → tauri-plugin-store persistence
+- **Deferred Init:** Enigo (keyboard) and shortcuts NOT initialized at startup; frontend calls `initialize_enigo` and `initialize_shortcuts` after onboarding completes (avoids macOS permission dialogs)
 
-**Command-Event Architecture:** Frontend communicates with backend via Tauri commands, backend sends updates via events.
+### Tech Stack
 
-**Pipeline Processing:** Audio → VAD → Whisper/Parakeet → Text output with configurable components at each stage.
-
-**State Flow:** Zustand stores → Tauri commands → Rust state → Persistence (tauri-plugin-store).
-
-**Deferred Initialization:** Enigo (keyboard simulation) and shortcuts are NOT initialized at startup. The frontend calls `initialize_enigo` and `initialize_shortcuts` commands after onboarding completes. This avoids triggering macOS permission dialogs prematurely.
-
-### Technology Stack
-
-**Core Libraries:**
-
-- `whisper-rs` - Local Whisper inference with GPU acceleration
-- `transcribe-rs` - Core transcription engine (Whisper, Parakeet, Moonshine, SenseVoice, GigaAM)
-- `cpal` - Cross-platform audio I/O
-- `vad-rs` - Voice Activity Detection
-- `rdev` - Global keyboard shortcuts
-- `rubato` - Audio resampling
-- `rodio` - Audio playback for feedback sounds
-- `handy-keys` - Custom keyboard implementation for macOS
-- `ferrous-opencc` - Chinese text conversion
-
-**Platform-Specific Features:**
-
-- macOS: Metal acceleration for Whisper, accessibility permissions
-- Windows: Vulkan acceleration, code signing
-- Linux: OpenBLAS + Vulkan acceleration
+- **Audio:** whisper-rs, transcribe-rs, cpal, vad-rs, rubato
+- **Input:** rdev, handy-keys (macOS keyboard simulation)
+- **UI:** React 18, TypeScript, Zustand, TailwindCSS v4
+- **Storage:** tauri-plugin-store, rusqlite
+- **i18n:** i18next, react-i18next
 
 ### Application Flow
 
-1. **Initialization:** App starts minimized to tray, loads settings, initializes managers
-2. **Model Setup:** First-run downloads preferred Whisper model (Small/Medium/Turbo/Large)
+1. **Startup:** App minimized to tray, loads settings, initializes managers
+2. **Onboarding:** First-run downloads Whisper model, requests permissions
 3. **Recording:** Global shortcut triggers audio recording with VAD filtering
-4. **Processing:** Audio sent to Whisper model for transcription
+4. **Processing:** Audio sent to Whisper/Parakeet for transcription
 5. **Output:** Text pasted to active application via system clipboard
 
-### Settings System
+### Single Instance + Remote Control
 
-Settings are stored using Tauri's store plugin with reactive updates:
-
-- Keyboard shortcuts (configurable, supports push-to-talk)
-- Audio devices (microphone/output selection)
-- Model preferences (Small/Medium/Turbo/Large Whisper variants)
-- Audio feedback and translation options
-
-### Single Instance Architecture
-
-The app enforces single instance behavior - launching when already running brings the settings window to front rather than creating a new process.
-
-**Remote Control (CLI and Signals):**
-
-The running instance can be controlled externally:
+App enforces single instance - launching when already running brings settings window to front.
 
 ```bash
-# CLI flags (work on all platforms)
-handy --toggle-transcription    # Toggle recording on/off
-handy --toggle-post-process     # Toggle with post-processing
-handy --cancel                  # Cancel current operation
+# CLI (all platforms)
+handy --toggle-transcription
+handy --toggle-post-process
+handy --cancel
 
 # Unix signals (Linux/macOS)
-pkill -USR2 -n handy            # Toggle transcription
-pkill -USR1 -n handy            # Toggle with post-processing
+pkill -USR2 -n handy  # Toggle transcription
+pkill -USR1 -n handy  # Toggle with post-processing
 ```
-
-Implementation: `src-tauri/src/cli.rs` defines CLI args, `src-tauri/src/signal_handle.rs` handles signals.
 
 ## Internationalization (i18n)
 
-All user-facing strings must use i18next translations. ESLint enforces this (no hardcoded strings in JSX).
-
-**Adding new text:**
-
-1. Add key to `src/i18n/locales/en/translation.json`
-2. Use in component: `const { t } = useTranslation(); t('key.path')`
-
-**File structure:**
-
-```
-src/i18n/
-├── index.ts           # i18n setup
-├── languages.ts       # Language metadata
-└── locales/
-    ├── en/translation.json  # English (source)
-    ├── es/translation.json  # Spanish
-    └── ...                   # Other languages
-```
-
-**Translation check:** Run `bun run check:translations` to verify all locales have the same keys.
+All user-facing strings use i18next. Add keys to `src/i18n/locales/en/translation.json`, use `t('key.path')`. Run `bun run check:translations` to verify.
 
 ## Type Bindings
 
-TypeScript bindings are auto-generated from Rust code using tauri-specta:
-
-- Generated file: `src/bindings.ts`
-- Regenerated automatically during dev builds
-- Import with: `import { commands } from '@/bindings'`
-
-When adding new Tauri commands, add them to the `collect_commands!` macro in `lib.rs` and the types will be regenerated on next dev build.
+Auto-generated from Rust via tauri-specta to `src/bindings.ts`. Import via `import { commands } from '@/bindings'`. Add new commands to `collect_commands!` macro in `lib.rs`.
